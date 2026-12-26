@@ -86,6 +86,30 @@ class ConfigMigrationTests(unittest.TestCase):
                 exec(cleanup, namespace)
                 self.assertEqual(path.stat().st_mtime_ns, before)
 
+    def test_custom_mode_preserves_empty_and_custom_gallery_addresses(self) -> None:
+        source = (ROOT / 'daily_wife_config.py').read_text(encoding='utf-8')
+        block = source[source.index('_FORCED_URL_MIGRATION_MARKER ='):source.index('# 外观项')]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+            (path.parent / '.remote_urls_v4_migrated').touch()
+            for value in ('', 'https://gallery.example/v1'):
+                (path.parent / '.remote_urls_v4_migrated').unlink(missing_ok=True)
+                settings = {'DailyWifeGalleryMode': 'custom', 'DailyWifeApiUrl': value}
+                path.write_text(json.dumps(settings), encoding='utf-8')
+                item = SimpleNamespace(data=value)
+                namespace = {
+                    'CONFIG_PATH': path,
+                    'DEFAULT_GALLERY_BASE_URL': DEFAULT_GALLERY_BASE_URL,
+                    'LEGACY_GALLERY_HOSTS': LEGACY_GALLERY_HOSTS,
+                    'DailyWifeConfig': SimpleNamespace(
+                        config={'DailyWifeGalleryMode': SimpleNamespace(data='custom'), 'DailyWifeApiUrl': item},
+                        write_config=lambda: None,
+                    ),
+                    '_LEGACY_KEYS_TO_REMOVE': [],
+                }
+                exec(block, namespace)
+                self.assertEqual(item.data, value)
+
     def test_forced_remote_urls_are_current(self) -> None:
         # 不再硬编码字面量：迁移目标与插件默认值必须同源，否则换域名时两处会漂移。
         # 这里断言 _FORCED_REMOTE_URLS 引用的是 official_gallery 里的同一个常量。

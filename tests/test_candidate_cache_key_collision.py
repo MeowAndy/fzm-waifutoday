@@ -37,7 +37,8 @@ class CandidateCacheKeyCollisionTests(unittest.TestCase):
 
     def test_wuwa_dedup_key_matches_the_cache_key(self) -> None:
         """在途去重与缓存必须同键，否则同一份候选会被并发加载多次。"""
-        self.assertIn("cache_key = f'wuwa:{_image_source(role_mode)}:{role_mode}'", self.gallery)
+        self.assertIn('cache_key = _wuwa_cache_key(_image_source(role_mode), role_mode)', self.gallery)
+        self.assertIn('cache_key = _wuwa_cache_key(source, role_mode)', self.gallery)
 
     def test_sharing_a_key_would_break_both_shapes(self) -> None:
         """两个加载器的值结构不同，这正是共用键必然出错的原因（改动前的前提）。"""

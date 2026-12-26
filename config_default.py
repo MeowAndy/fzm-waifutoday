@@ -66,11 +66,17 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
         '留空时使用插件内置 role_id_map.json 的 husband 节',
         '',
     ),
+    'DailyWifeGalleryMode': GsStrConfig(
+        '图库连接模式',
+        'custom 只访问指定自建图库，地址无效或留空时不回退官方站；compat 保持旧版默认行为。',
+        'compat',
+        options=['compat', 'custom'],
+    ),
     'DailyWifeApiUrl': GsStrConfig(
         '图库接口统一地址',
-        '今日老婆全套图库接口统一地址（默认使用官方地址，可在控制台改）。'
-        '包含鸣潮/萝莉/正太/战双全套图库。'
-        '启用图库即表示已知晓图片内容风险并自行承担',
+        '可填自建图库 API 基址，如 https://gallery.example/v1（兼容服务根地址可填 https://gallery.example）；'
+        '自建 API 需提供 /api/xwuid/roles、/loli、/shota、/api/pgr/roles。'
+        '请使用 HTTPS，且不要填写某个具体角色接口。',
         DEFAULT_GALLERY_BASE_URL,
     ),
     'DailyWifeApiNoR18': GsBoolConfig(
@@ -105,8 +111,7 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
     ),
     'DailyWifeGalleryToken': GsStrConfig(
         '图库访问令牌',
-        '图库接口启用令牌鉴权后必填。进 QQ 交流群 1041664919 '
-        '(https://qm.qq.com/q/uzIKKiRsQ2) 获取并前往 https://twf.xlinxc.cn 申请；留空则不携带令牌',
+        '使用当前图库签发的令牌；自建站在图库网页的「插件令牌」中创建，不需要申请官方令牌。切换站点时请一并更换。',
         '',
     ),
     '_DividerNteWife': GsDivider('异环老婆', ''),

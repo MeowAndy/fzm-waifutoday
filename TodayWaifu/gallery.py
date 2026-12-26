@@ -7,7 +7,7 @@ import random
 import asyncio
 from urllib.error import URLError, HTTPError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request, HTTPRedirectHandler, build_opener
 
 from gsuid_core.logger import logger
 
@@ -42,7 +42,6 @@ from .constants import (
     RETRY_JITTER_SECONDS,
     RETRY_MAX_DELAY_SECONDS,
     CIRCUIT_COOLDOWN_SECONDS,
-    DEFAULT_GALLERY_BASE_URL,
     MAX_IMAGE_RESPONSE_BYTES,
     RETRY_BASE_DELAY_SECONDS,
     CIRCUIT_FAILURE_THRESHOLD,
@@ -55,13 +54,24 @@ from .constants import (
 )
 from .file_cache import read_url_cache, write_url_cache
 from .circuit_breaker import CircuitBreaker
+from ..official_gallery import gallery_origin, normalize_gallery_base_url
+
+GALLERY_CONFIG_ERROR = '图库地址未设置或无效，请检查 DailyWifeApiUrl（自建站填写 HTTPS 根地址或 /v1）。'
+
+
+def _custom_gallery() -> bool:
+    return _cfg('DailyWifeGalleryMode') == 'custom'
+
+
+def _gallery_base() -> str:
+    return normalize_gallery_base_url(_cfg('DailyWifeApiUrl'), custom=_custom_gallery())
 
 
 def _pgr_gallery_api_url() -> str:
-    base = str(_cfg('DailyWifeApiUrl') or '').strip().rstrip('/')
+    base = _gallery_base()
     if not base:
         return ''
-    if '/pgr/' in base or base.endswith('/roles'):
+    if base.endswith(('/roles', '/roles/nor18')) or ('/pgr/' in base and not base.endswith('/v1')):
         return base
     return f'{base}/api/pgr/roles'
 
@@ -106,47 +116,76 @@ async def _load_pgr_wife_candidates_detail() -> tuple[tuple[RoleCandidate, ...],
         return await run_blocking(_load_pgr_local_candidates), None
 
     api_url = _pgr_gallery_api_url()
-    if api_url:
-        try:
-            async def load_remote() -> tuple[RoleCandidate, ...]:
-                payload = await run_blocking(_fetch_gallery_payload_from_url_sync, api_url)
-                candidates = _parse_pgr_gallery_candidates(payload)
-                if not candidates:
-                    raise RuntimeError('战双远程图库没有可用角色。')
-                return candidates
-
-            return await _PGR_CANDIDATE_CACHE.get(api_url, load_remote), None
-        except (RuntimeError, OSError, TimeoutError) as exc:
-            logger.warning(f'{LOG_PREFIX} 读取战双远程图库失败，回退本地图库: {exc}')
-            local = await run_blocking(_load_pgr_local_candidates)
-            if local:
-                return local, None
-            # RuntimeError 携带的是图库接口的可操作提示（令牌缺失或失效、IP 封禁、限流），
-            # 原样上报；其余 I/O 异常没有可操作信息，退化为通用文案。
-            reason = str(exc).strip() if isinstance(exc, RuntimeError) else ''
-            return (), reason or '读取战双图库失败。'
-    return await run_blocking(_load_pgr_local_candidates), None
+    if not api_url:
+        return (), GALLERY_CONFIG_ERROR
+    try:
+        async def load_remote() -> tuple[RoleCandidate, ...]:
+            payload = await run_blocking(_fetch_gallery_payload_from_url_sync, api_url)
+            candidates = _parse_pgr_gallery_candidates(payload)
+            if not candidates:
+                raise RuntimeError('战双远程图库没有可用角色。')
+            return candidates
+        return await _PGR_CANDIDATE_CACHE.get(api_url, load_remote), None
+    except (RuntimeError, OSError, TimeoutError) as exc:
+        logger.warning(f'{LOG_PREFIX} 读取战双远程图库失败，回退本地图库: {exc}')
+        local = await run_blocking(_load_pgr_local_candidates)
+        if local:
+            return local, None
+        # RuntimeError 携带的是图库接口的可操作提示（令牌缺失或失效、IP 封禁、限流），
+        # 原样上报；其余 I/O 异常没有可操作信息，退化为通用文案。
+        reason = str(exc).strip() if isinstance(exc, RuntimeError) else ''
+        return (), reason or '读取战双图库失败。'
 
 
 def _gallery_api_url() -> str:
-    base = str(_cfg('DailyWifeApiUrl') or DEFAULT_GALLERY_BASE_URL).strip().rstrip('/')
+    base = _gallery_base()
+    if not base:
+        return ''
     # 已填完整端点（含 /roles）时原样尊重：用户显式写了过滤后的地址，不应再叠 nor18
-    if base.endswith('/roles'):
+    if base.endswith(('/roles', '/roles/nor18')):
         return base
     return _apply_no_r18(f'{base}/api/xwuid/roles')
 
 
-def _request_headers() -> dict[str, str]:
+def _request_headers(url: str) -> dict[str, str]:
     headers = {'User-Agent': f'TodayWaifu/{TodayWaifu_version}'}
     token = str(_cfg('DailyWifeGalleryToken') or '').strip()
-    if token:
+    origin = gallery_origin(url)
+    if token and origin is not None and origin == gallery_origin(_gallery_base()):
         headers['X-Gallery-Token'] = token
     return headers
 
 
+class _GalleryRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        origin = gallery_origin(newurl)
+        if origin is None:
+            raise URLError('图库返回了无效的跳转地址。')
+        same_origin = origin == gallery_origin(req.full_url)
+        if not same_origin and _custom_gallery():
+            raise URLError('自建图库不允许跨站跳转。')
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and not same_origin:
+            for header in ('X-Gallery-Token', 'X-gallery-token', 'x-gallery-token'):
+                redirected.remove_header(header)
+        return redirected
+
+
+_GALLERY_OPENER = build_opener(_GalleryRedirect())
+
+
+def _check_gallery_request(url: str) -> None:
+    origin = gallery_origin(url)
+    if origin is None:
+        raise RuntimeError('图库返回了无效的图片地址，拒绝下载。')
+    if _custom_gallery() and origin != gallery_origin(_gallery_base()):
+        raise RuntimeError('图片不属于当前自建图库，请检查图库地址或等待下次抽取。')
+
+
 def _http_get(url: str, *, timeout: int = 15, max_bytes: int = MAX_GALLERY_RESPONSE_BYTES) -> bytes:
-    request = Request(url, headers=_request_headers())
-    with urlopen(request, timeout=timeout) as resp:
+    _check_gallery_request(url)
+    request = Request(url, headers=_request_headers(url))
+    with _GALLERY_OPENER.open(request, timeout=timeout) as resp:
         content_length = resp.headers.get('Content-Length')
         if content_length:
             try:
@@ -255,7 +294,7 @@ def _http_get_with_retry(
 def _fetch_gallery_payload_sync() -> GalleryPayload:
     api_url = _gallery_api_url()
     if not api_url:
-        raise RuntimeError('未配置图库接口地址。')
+        raise RuntimeError(GALLERY_CONFIG_ERROR)
     try:
         body = _http_get_with_retry(api_url, timeout=GALLERY_HTTP_TIMEOUT_SECONDS)
     except HTTPError as exc:
@@ -407,6 +446,7 @@ async def _download_image(url: str) -> bytes:
     任务句柄的清理限定为「自身已完成且仍是表中当前项」：若期间已被其它协程替换，
     清除操作会误删新任务，导致后续请求无法合并。
     """
+    _check_gallery_request(url)
     cache_root = _gallery_image_cache_root()
     cached = await run_blocking(read_url_cache, cache_root, url)
     if cached is not None:
@@ -455,15 +495,19 @@ async def _fallback_to_local_candidates(
     return None, local_error or fallback_error
 
 
+def _wuwa_cache_key(source: str, role_mode: str) -> str:
+    # 缓存和在途任务必须同键。本地模式不解析远端地址，远端切站后不能复用旧站候选。
+    cache_key = f'wuwa:{source}:{role_mode}'
+    if source == 'gallery':
+        cache_key += ':' + (_gallery_api_url() or 'invalid')
+    return cache_key
+
+
 async def _load_wuwa_candidates_uncached(mode: str = 'wife') -> tuple[tuple[RoleCandidate, ...] | None, str | None]:
     role_mode = _role_mode(mode)
     source = _image_source(role_mode)
     now = time.time()
-    # 键前缀 `wuwa:` 用于与 `_load_local_candidates` 的 `local:{role_mode}` 区分：后者缓存
-    # 的是 (候选, 失败原因) 二元组，本函数缓存的是候选元组本身。两处曾共用 `local:` 键，
-    # local 模式写入候选元组后，图库模式的本地补位读到该值即抛
-    # `ValueError: too many values to unpack (expected 2)`（候选数 ≠ 2 时必现）。
-    cache_key = f'wuwa:{source}:{role_mode}'
+    cache_key = _wuwa_cache_key(source, role_mode)
     cached = CANDIDATE_CACHE.get(cache_key)
     if cached and now - cached[0] < CACHE_TTL_SECONDS:
         logger.debug(f'{LOG_PREFIX} 使用缓存的候选角色列表: {cache_key}')
@@ -530,9 +574,7 @@ async def _load_wuwa_candidates_uncached(mode: str = 'wife') -> tuple[tuple[Role
 
 async def _load_wuwa_candidates(mode: str = 'wife') -> tuple[tuple[RoleCandidate, ...] | None, str | None]:
     role_mode = _role_mode(mode)
-    # 与 `_load_wuwa_candidates_uncached` 保持同键（含 wuwa: 前缀），否则在途去重查不到
-    # 对方登记的任务，同一份候选会被重复加载
-    cache_key = f'wuwa:{_image_source(role_mode)}:{role_mode}'
+    cache_key = _wuwa_cache_key(_image_source(role_mode), role_mode)
     cached = CANDIDATE_CACHE.get(cache_key)
     if cached and time.time() - cached[0] < CACHE_TTL_SECONDS:
         return cached[1], None

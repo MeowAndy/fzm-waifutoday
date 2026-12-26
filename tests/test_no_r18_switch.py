@@ -53,8 +53,7 @@ def _url_builder(path: Path, name: str, no_r18: bool) -> Any:
     )
     ast.fix_missing_locations(module)
     namespace: dict[str, Any] = {
-        '_cfg': lambda key: 'https://twf.xlinxc.cn/v1' if key == 'DailyWifeApiUrl' else '',
-        'DEFAULT_GALLERY_BASE_URL': 'https://twf.xlinxc.cn/v1',
+        '_gallery_base': lambda: 'https://twf.xlinxc.cn/v1',
         '_apply_no_r18': lambda url: f'{url.rstrip("/")}/nor18' if no_r18 and url else url,
     }
     exec(compile(module, str(path), 'exec'), namespace)  # noqa: S102

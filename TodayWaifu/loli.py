@@ -16,7 +16,6 @@ from .shared import (
     IMAGE_EXTENSIONS,
     CACHE_TTL_SECONDS,
     UPLOAD_IMAGE_MAX_BYTES,
-    DEFAULT_GALLERY_BASE_URL,
     GALLERY_HTTP_TIMEOUT_SECONDS,
     Bot,
     Path,
@@ -28,7 +27,6 @@ from .shared import (
     GalleryPayload,
     MessageSegment,
     RoleRecordValue,
-    _cfg,
     logger,
     loli_sv,
     _user_key,
@@ -52,6 +50,7 @@ from .shared import (
     _send_loli_result_image,
     _image_message_from_path,
 )
+from .gallery import GALLERY_CONFIG_ERROR, _gallery_base
 from .executor import run_blocking
 from .image_input import (
     image_hash_id,
@@ -284,7 +283,9 @@ def _loli_unavailable_text(record_data: RoleRecordValue) -> str | None:
 
 
 def _loli_api_url() -> str:
-    base = str(_cfg('DailyWifeApiUrl') or DEFAULT_GALLERY_BASE_URL).strip().rstrip('/')
+    base = _gallery_base()
+    if not base:
+        return ''
     # 兼容用户按旧文档把统一地址直接填到 /loli 或 /nor18 的情况；其余地址一律补 /loli，
     # 避免拼接出 /loli/loli 这类无效路径
     if base.endswith('/loli') or base.endswith('/nor18'):
@@ -299,7 +300,7 @@ async def _roll_loli_record(
     # local 模式不构造接口地址，因此不会发起任何远程请求——这既是「纯本地」语义的硬保证，
     # 也是内网与离线部署可用的前提
     custom_url = _loli_api_url() if _image_source('loli') == 'gallery' else ''
-    remote_error: str | None = None
+    remote_error = GALLERY_CONFIG_ERROR if not custom_url and _image_source('loli') == 'gallery' else None
     if custom_url:
         logger.debug(f'{LOG_PREFIX} 用户 {ev.user_id} 请求今日萝莉列表，接口: {custom_url}')
         try:

@@ -52,7 +52,7 @@ class PgrFeatureSourceTests(unittest.TestCase):
         self.assertIn('async def _load_pgr_wife_candidates()', gallery)
         self.assertIn('async def _load_pgr_wife_candidates_detail()', gallery)
         # 战双图库地址已并入统一的 DailyWifeApiUrl，旧键 DailyWifePgrGalleryApiUrl 已删除
-        self.assertIn("_cfg('DailyWifeApiUrl')", gallery)
+        self.assertIn("_gallery_base()", gallery)
         self.assertIn('_parse_pgr_gallery_candidates(payload)', gallery)
         self.assertIn('return await run_blocking(_load_pgr_local_candidates), None', gallery)
         self.assertIn('await _load_pgr_wife_candidates_detail()', source)
@@ -69,7 +69,7 @@ class PgrFeatureSourceTests(unittest.TestCase):
             gallery.index('async def _load_pgr_wife_candidates_detail(') : gallery.index('def _gallery_api_url(')
         ]
         # 本地有图时静默降级，只有本地也空才把远程原因带出去
-        self.assertIn('if local:\n                return local, None', body)
+        self.assertIn('if local: return local, None', ' '.join(body.split()))
         self.assertIn("reason = str(exc).strip() if isinstance(exc, RuntimeError) else ''", body)
         self.assertIn('return (), reason or', body)
 

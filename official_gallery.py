@@ -1,27 +1,15 @@
-"""官方图库地址的唯一来源。
-
-域名会变（今天 twf.xlinxc.cn，明天可能是别的），所以这里不把地址散落在
-constants / config_default / 迁移代码里：
-
-- 部署者可以用环境变量 ``TODAYWAIFU_GALLERY_BASE_URL`` 覆盖，不需要改代码；
-- 代码里只保留这一个默认值，迁移逻辑也引用它，保证默认值与强制迁移永远一致。
-
-值应指向图库 API 的版本前缀（默认 ``/v1``），插件会在其后拼接
-``/api/xwuid/roles``、``/loli``、``/shota``、``/api/pgr/roles`` 等路径。
-"""
-
+"""图库配置与请求来源。自建站和官方站共用一套 v1 接口。"""
 from __future__ import annotations
 
 import os
-from urllib.parse import urlparse
+import ipaddress
+from urllib.parse import urlsplit
 
+# 环境变量只设置新安装的默认值，不能让自建主机成为旧版迁移目标。
+OFFICIAL_GALLERY_HOST = 'twf.xlinxc.cn'
 DEFAULT_GALLERY_BASE_URL = (
-    os.environ.get('TODAYWAIFU_GALLERY_BASE_URL') or 'https://twf.xlinxc.cn/v1'
+    os.environ.get('TODAYWAIFU_GALLERY_BASE_URL') or f'https://{OFFICIAL_GALLERY_HOST}/v1'
 ).strip().rstrip('/')
-
-# 只用于「升级时识别需要强制改写的旧地址」，不会真的去访问。
-# 域名变更时用环境变量 TODAYWAIFU_LEGACY_GALLERY_HOSTS 追加旧域名即可，不必改代码。
-OFFICIAL_GALLERY_HOST = (urlparse(DEFAULT_GALLERY_BASE_URL).hostname or '').lower()
 LEGACY_GALLERY_HOSTS = tuple(
     host.strip().lower()
     for host in (
@@ -29,3 +17,49 @@ LEGACY_GALLERY_HOSTS = tuple(
     ).split(',')
     if host.strip()
 )
+
+
+def gallery_origin(url: str) -> tuple[str, str, int] | None:
+    """比较协议、主机和有效端口。非法 URL 不允许携带图库令牌。"""
+    if not url or any(c.isspace() or ord(c) < 32 or c == '\\' for c in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in {'http', 'https'} or not host or parts.username is not None:
+        return None
+    if port == 0 or parts.netloc.endswith(':') or '%' in host or not host.strip('.'):
+        return None
+    return parts.scheme, host, port or (443 if parts.scheme == 'https' else 80)
+
+
+def _local_host(host: str) -> bool:
+    if host == 'localhost':
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_loopback or (addr.is_private and not addr.is_link_local and not addr.is_unspecified)
+
+
+def normalize_gallery_base_url(value: object, *, custom: bool = False) -> str:
+    """自建模式不猜测空地址；兼容模式保留旧版前缀及已填的完整接口。"""
+    raw = str(value or '').strip().rstrip('/')
+    if not raw and not custom:
+        raw = DEFAULT_GALLERY_BASE_URL
+    origin = gallery_origin(raw)
+    if not origin or '?' in raw or '#' in raw:
+        return ''
+    scheme, host, _ = origin
+    path = urlsplit(raw).path
+    if custom:
+        if host.rstrip('.') in {OFFICIAL_GALLERY_HOST, *LEGACY_GALLERY_HOSTS}:
+            return ''
+        if scheme == 'http' and not _local_host(host):
+            return ''
+        if path and (not path.endswith('/v1') or '..' in path.split('/')):
+            return ''
+    return raw if path else f'{raw}/v1'

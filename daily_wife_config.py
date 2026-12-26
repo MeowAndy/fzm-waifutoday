@@ -9,7 +9,6 @@ from gsuid_core.utils.plugins_config.gs_config import StringConfig
 from .config_default import CONFIG_DEFAULT, QQ_BOT_CONFIG_DEFAULT, APPEARANCE_CONFIG_DEFAULT
 from .official_gallery import (
     LEGACY_GALLERY_HOSTS,
-    OFFICIAL_GALLERY_HOST,
     DEFAULT_GALLERY_BASE_URL,
 )
 
@@ -58,7 +57,10 @@ if CONFIG_PATH.is_file():
         _enabled = _raw_data.get('DailyWifeNormalEnabled')
         if isinstance(_enabled, dict):
             _enabled = _enabled.get('data')
-        if str(_enabled).lower() in ('true', '1'):
+        _mode = _raw_data.get('DailyWifeGalleryMode')
+        if isinstance(_mode, dict):
+            _mode = _mode.get('data')
+        if _mode != 'custom' and str(_enabled).lower() in ('true', '1'):
             _entry = _raw_data.get('DailyWifeApiUrl')
             _url = _entry.get('data') if isinstance(_entry, dict) else _entry
             if isinstance(_url, str) and _url.strip().rstrip('/').endswith('/api/ceshi/roles'):
@@ -90,7 +92,7 @@ _FORCED_REMOTE_URLS = {
 # v4 起图库 API 并入主域名的 /v1 前缀。旧官方域名指向的接口已停用，必须强制改写，
 # 否则升级用户会一直请求失效接口。旧域名通过 official_gallery.LEGACY_GALLERY_HOSTS
 # 配置，域名变更时用环境变量追加，不在代码里散落硬编码；第三方自建图库保持原样。
-_LEGACY_OFFICIAL_HOSTS = set(LEGACY_GALLERY_HOSTS) | {OFFICIAL_GALLERY_HOST}
+_LEGACY_OFFICIAL_HOSTS = set(LEGACY_GALLERY_HOSTS)
 if not _FORCED_URL_MIGRATION_MARKER.is_file():
     # 旧键需在实例化之后再清一次：StringConfig 会把文件中的键载入 config 映射，并可能
     # 按默认值补全条目，只清理文件覆盖不到该路径。
@@ -98,6 +100,8 @@ if not _FORCED_URL_MIGRATION_MARKER.is_file():
         if _k in DailyWifeConfig.config:
             del DailyWifeConfig.config[_k]
     for _key, _url in _FORCED_REMOTE_URLS.items():
+        if getattr(DailyWifeConfig.config.get('DailyWifeGalleryMode'), 'data', 'compat') == 'custom':
+            continue
         if _key in DailyWifeConfig.config:
             _config_item = DailyWifeConfig.config[_key]
             _current = str(_config_item.data or '').strip()

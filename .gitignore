@@ -9,6 +9,17 @@ __pycache__/
 .mypy_cache/
 .pyright/
 
+# 本地工作区、图库素材与运行凭据
+/.zcode/
+/图库/
+.env
+.env.*
+!.env.example
+/config.json
+/qq_bot_config.json
+*.sqlite3
+*.db
+
 daily_wife_data.json
 data/
 group_member_avatar_cache/

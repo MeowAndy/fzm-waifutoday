@@ -10,7 +10,6 @@ import json
 from .shared import (
     LOG_PREFIX,
     CACHE_TTL_SECONDS,
-    DEFAULT_GALLERY_BASE_URL,
     GALLERY_HTTP_TIMEOUT_SECONDS,
     Bot,
     Event,
@@ -37,6 +36,7 @@ from .shared import (
     _http_get_with_retry,
     _send_shota_result_image,
 )
+from .gallery import GALLERY_CONFIG_ERROR, _gallery_base
 from .executor import run_blocking
 from .image_input import image_hash_id
 from .source_cache import AsyncSourceCache
@@ -162,7 +162,9 @@ def _shota_unavailable_text(record_data: RoleRecordValue) -> str | None:
 
 
 def _shota_api_url() -> str:
-    base = str(_cfg('DailyWifeApiUrl') or DEFAULT_GALLERY_BASE_URL).strip().rstrip('/')
+    base = _gallery_base()
+    if not base:
+        return ''
     # 兼容用户按旧文档把统一地址直接填到 /shota 或 /zt 的情况；其余地址补 /shota，避免拼出
     # /shota/shota 这类无效路径
     if base.endswith('/shota') or base.endswith('/zt'):
@@ -177,7 +179,7 @@ async def _roll_shota_record(
     custom_url = _shota_api_url()
     # 正太没有本地图库，空地址意味着无候选可用，只能以明确原因返回
     if not custom_url:
-        return None, '未配置正太图库接口地址。'
+        return None, GALLERY_CONFIG_ERROR
 
     logger.debug(f'{LOG_PREFIX} 用户 {ev.user_id} 请求今日正太列表，接口: {custom_url}')
     try:
